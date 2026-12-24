@@ -18,6 +18,9 @@
   .cell input { width: 100%; margin-top: 8px; padding: 10px; font: inherit; font-size: 16px; color: inherit; background: #fff; border: 1px solid #888; border-radius: 4px; }
   .cell input.taken { background: #dff0d8; border-color: #4b7f3a; }
   .message { min-height: 1.3em; margin-top: 4px; font-size: .85rem; color: #a32020; }
+  #viewer { max-width: none; max-height: none; padding: 0; border: 0; background: none; cursor: zoom-out; }
+  #viewer::backdrop { background: rgb(0 0 0 / .85); }
+  #viewer img { display: block; max-width: 96vw; max-height: 96vh; }
 </style>
 </head>
 <body>
@@ -29,6 +32,7 @@ Der kommer løbende nyt så tjek ind fra tid til anden</p>
 <p>KH Holger</p>
 <p id="status" role="status">Henter billeder ...</p>
 <main id="grid"></main>
+<dialog id="viewer" aria-label="Billede i stor størrelse"><img alt=""></dialog>
 
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
@@ -50,6 +54,8 @@ const CACHE_MS = 5 * 60 * 1000;
 const reservations = collection(getFirestore(initializeApp(firebaseConfig)), "reservations");
 const grid = document.getElementById("grid");
 const statusLine = document.getElementById("status");
+const viewer = document.getElementById("viewer");
+const viewerImg = viewer.querySelector("img");
 const names = new Map();   // image key -> name currently in the database
 const cells = new Map();   // image key -> { input, message }
 
@@ -76,6 +82,9 @@ async function getFileNames() {
   }
 }
 
+// Esc closes a modal <dialog> natively; a click anywhere closes it too.
+viewer.addEventListener("click", () => viewer.close());
+
 function showName(key) {
   const cell = cells.get(key);
   if (!cell || cell.input === document.activeElement) return;   // never disturb typing
@@ -94,11 +103,17 @@ function addCell(fileName) {
   img.onerror = () => { cell.hidden = true; };
   img.src = `images/${encodeURIComponent(fileName)}`;
 
-  const link = document.createElement("a");   // click opens the full-size photo
+  const link = document.createElement("a");   // click opens the viewer, Ctrl/middle click a new tab
   link.href = img.src;
   link.target = "_blank";
   link.rel = "noopener";
-  link.setAttribute("aria-label", "Vis billedet i fuld størrelse");
+  link.setAttribute("aria-label", "Vis billedet i stor størrelse");
+  link.addEventListener("click", e => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    viewerImg.src = link.href;
+    viewer.showModal();
+  });
   link.append(img);
 
   const input = document.createElement("input");
