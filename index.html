@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Bortgives</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; font-family: system-ui, sans-serif; background: #f3f3f1; color: #222; }
+  h1 { margin: 0 0 4px; font-size: 1.6rem; }
+  p { margin: 0 0 16px; }
+  #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); gap: 16px; }
+  .cell { background: #fff; border: 1px solid #d5d5d0; border-radius: 6px; padding: 8px; }
+  .cell[hidden] { display: none; }
+  .cell img { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; background: #e9e9e5; }
+  /* 16px font prevents iOS from zooming in on focus */
+  .cell input { width: 100%; margin-top: 8px; padding: 10px; font: inherit; font-size: 16px; color: inherit; background: #fff; border: 1px solid #888; border-radius: 4px; }
+  .cell input.taken { background: #dff0d8; border-color: #4b7f3a; }
+  .message { min-height: 1.3em; margin-top: 4px; font-size: .85rem; color: #a32020; }
+</style>
+</head>
+<body>
+<h1>Bortgives</h1>
+<p>Skriv dit navn under det, du gerne vil have. Slet navnet igen, hvis du fortryder. Klik på et billede for at se det i stor størrelse.</p>
+<p id="status" role="status">Henter billeder ...</p>
+<main id="grid"></main>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
+import { getFirestore, collection, doc, onSnapshot, setDoc } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyAdhNMRzrsA_DezE-oatV6zq0vT_r5quwU",
+  authDomain: "bortgives.firebaseapp.com",
+  projectId: "bortgives",
+  storageBucket: "bortgives.firebasestorage.app",
+  messagingSenderId: "46985934905",
+  appId: "1:46985934905:web:d99c3eb39793c3a2b535e8"
+};
+
+const LIST_URL = "https://api.github.com/repos/Holle-TechNolle/bortgives/contents/images";
+const CACHE_KEY = "bortgives-files";
+const CACHE_MS = 5 * 60 * 1000;
+
+const reservations = collection(getFirestore(initializeApp(firebaseConfig)), "reservations");
+const grid = document.getElementById("grid");
+const statusLine = document.getElementById("status");
+const names = new Map();   // image key -> name currently in the database
+const cells = new Map();   // image key -> { input, message }
+
+function readCache() {
+  try { return JSON.parse(localStorage.getItem(CACHE_KEY)); } catch { return null; }
+}
+
+// GitHub allows 60 anonymous API calls per hour per IP, so keep the list briefly.
+async function getFileNames() {
+  const cached = readCache();
+  if (cached && Date.now() - cached.time < CACHE_MS) return cached.files;
+  try {
+    const response = await fetch(LIST_URL);
+    if (!response.ok) throw new Error(`GitHub API: ${response.status}`);
+    const files = (await response.json())
+      .filter(f => f.type === "file" && /\.(jpe?g|png|webp|gif)$/i.test(f.name))
+      .map(f => f.name)
+      .sort();
+    try { localStorage.setItem(CACHE_KEY, JSON.stringify({ time: Date.now(), files })); } catch {}
+    return files;
+  } catch (error) {
+    if (cached) return cached.files;
+    throw error;
+  }
+}
+
+function showName(key) {
+  const cell = cells.get(key);
+  if (!cell || cell.input === document.activeElement) return;   // never disturb typing
+  cell.input.value = names.get(key) ?? "";
+  cell.input.classList.toggle("taken", cell.input.value !== "");
+}
+
+function addCell(fileName) {
+  const key = fileName.replace(/\.[^.]+$/, "");
+  const cell = document.createElement("div");
+  cell.className = "cell";
+
+  const img = document.createElement("img");
+  img.loading = "lazy";
+  img.alt = "";
+  img.onerror = () => { cell.hidden = true; };
+  img.src = `images/${encodeURIComponent(fileName)}`;
+
+  const link = document.createElement("a");   // click opens the full-size photo
+  link.href = img.src;
+  link.target = "_blank";
+  link.rel = "noopener";
+  link.setAttribute("aria-label", "Vis billedet i fuld størrelse");
+  link.append(img);
+
+  const input = document.createElement("input");
+  input.id = `${key}_tb`;
+  input.type = "text";
+  input.maxLength = 50;
+  input.placeholder = "Skriv dit navn";
+  input.autocomplete = "off";
+  input.setAttribute("aria-label", "Dit navn");
+
+  const message = document.createElement("div");
+  message.className = "message";
+  message.setAttribute("role", "status");
+
+  let nameAtFocus = "";
+  input.addEventListener("focus", () => {
+    nameAtFocus = names.get(key) ?? "";
+    message.textContent = "";
+  });
+  input.addEventListener("keydown", e => { if (e.key === "Enter") input.blur(); });
+  input.addEventListener("blur", async () => {
+    const newName = input.value.trim();
+    const current = names.get(key) ?? "";
+    if (newName === nameAtFocus || newName === current) return showName(key);
+    // Someone else signed up while this visitor was typing.
+    if (current && current !== nameAtFocus) {
+      message.textContent = `${current} nåede at skrive sig på først.`;
+      return showName(key);
+    }
+    try {
+      await setDoc(doc(reservations, key), { name: newName });
+    } catch (error) {
+      console.error(error);
+      message.textContent = "Navnet blev ikke gemt. Prøv igen.";
+      showName(key);
+    }
+  });
+
+  cell.append(link, input, message);
+  grid.append(cell);
+  cells.set(key, { input, message });
+  showName(key);
+}
+
+onSnapshot(reservations, snapshot => {
+  for (const change of snapshot.docChanges()) {
+    if (change.type === "removed") names.delete(change.doc.id);
+    else names.set(change.doc.id, change.doc.data().name);
+    showName(change.doc.id);
+  }
+}, error => {
+  console.error(error);
+  statusLine.textContent = "Navnene kunne ikke hentes. Genindlæs siden.";
+  statusLine.hidden = false;
+});
+
+try {
+  const files = await getFileNames();
+  files.forEach(addCell);
+  if (files.length) { if (statusLine.textContent.startsWith("Henter")) statusLine.hidden = true; }
+  else statusLine.textContent = "Der er ingen billeder endnu.";
+} catch (error) {
+  console.error(error);
+  statusLine.textContent = "Billederne kunne ikke hentes. Prøv igen om lidt.";
+}
+</script>
+</body>
+</html>
